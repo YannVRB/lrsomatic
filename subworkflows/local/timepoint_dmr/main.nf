@@ -115,11 +115,12 @@ workflow TIMEPOINT_DMR {
 
     //
     // MODULE: MODKIT_DMR (label: process_medium)
-    // Later timepoint (treatment) as -a, baseline (control) as -b
+    // Baseline (control) as -a, later timepoint (treatment) as -b: modkit's effect_size is b minus a, so a positive
+    // value means more methylation at the later timepoint. In the output, sample "a" columns are the baseline.
     //
     MODKIT_DMR (
-        modkit_dmr_input.treatment,
         modkit_dmr_input.control,
+        modkit_dmr_input.treatment,
         modkit_dmr_input.regions,
         fasta_with_fai
     )

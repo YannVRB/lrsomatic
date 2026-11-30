@@ -93,6 +93,63 @@ nextflow_workflow {
         }
     }
 
+    test("a gain of methylation in the later sample gives a positive effect size") {
+
+        when {
+            workflow {
+                """
+                def cpg_islands_bed = Channel.of('chr22\\t0\\t40001')
+                    .collectFile(name: 'cpg_islands.bed', newLine: true).first()
+                def gencode_gene_bed = Channel.of('chr22\\t0\\t40001\\tTEST_GENE\\t.\\t+')
+                    .collectFile(name: 'gencode_gene.bed', newLine: true).first()
+
+                // The later sample is the baseline pileup rewritten so that every covered cytosine is 5mC
+                // (bedMethyl columns: 4 code, 10 valid coverage, 11 percent, 12 N_mod, 13 N_canonical, 14 N_other)
+                input[0] = MODKIT_PILEUP.out.bedgz.map { meta, bed ->
+                    def later = new File("$outputDir", 'later.bed.gz')
+                    later.parentFile.mkdirs()
+                    new java.util.zip.GZIPOutputStream(new FileOutputStream(later)).withWriter { writer ->
+                        new java.util.zip.GZIPInputStream(bed.newInputStream()).eachLine { line ->
+                            def f = line.split(/\\s+/) as List
+                            def cov = f[9]
+                            def is_m = f[3] == 'm'
+                            f[10] = is_m ? '100.00' : '0.00'
+                            f[11] = is_m ? cov : '0'
+                            f[12] = '0'
+                            f[13] = is_m ? '0' : cov
+                            writer.write(f.join('\\t') + '\\n')
+                        }
+                    }
+                    [ [ id: 'S4_vs_S1' ], file(later.absolutePath), bed ]
+                }
+                input[1] = channel.value([
+                    [ id: 'test_ref' ],
+                    file(params.modules_testdata_base_path + 'genomics/homo_sapiens/genome/genome.fasta', checkIfExists: true)
+                ])
+                input[2] = channel.value([
+                    [ id: 'test_ref' ],
+                    file(params.modules_testdata_base_path + 'genomics/homo_sapiens/genome/genome.fasta.fai', checkIfExists: true)
+                ])
+                input[3] = cpg_islands_bed
+                input[4] = gencode_gene_bed
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.success },
+                {
+                    // modkit dmr pair columns: 13 and 14 = fraction modified of sample a and b, 15 = effect size
+                    def row = file(workflow.out.nearest_gene_bed[0][1]).readLines()[0].split('\t')
+                    def effect = row[14] as double
+                    assert effect > 0 : "effect size ${effect} for a gain in the later sample; row: ${row.join(' ')}"
+                    assert (row[13] as double) > 0.99 : "the later sample must be sample b; row: ${row.join(' ')}"
+                }
+            )
+        }
+    }
+
     test("no CpG island covered in both samples -> the run fails and names the comparison") {
 
         when {
