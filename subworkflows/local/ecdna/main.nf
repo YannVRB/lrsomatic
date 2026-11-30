@@ -88,6 +88,8 @@ workflow ECDNA {
     branched_seeds.seeded
         .map { meta, _seeds -> [meta] }
         .join(CORAL_RECONSTRUCT.out.reconstruction, remainder: true)
+        // With nothing at all on the right, join emits the bare meta instead of [meta, null]
+        .map { row -> row instanceof Map ? [row, null] : row }
         .filter { _meta, dir -> dir == null }
         .subscribe { meta, _dir -> log.warn("CoRAL reconstruct failed for ${meta.id}: no ecDNA results for this sample.") }
 
@@ -104,6 +106,8 @@ workflow ECDNA {
         CORAL_RECONSTRUCT.out.reconstruction
             .map { meta, _dir -> [meta] }
             .join(CORAL_CYCLE.out.reconstruction, remainder: true)
+            // With nothing at all on the right, join emits the bare meta instead of [meta, null]
+            .map { row -> row instanceof Map ? [row, null] : row }
             .filter { _meta, dir -> dir == null }
             .subscribe { meta, _dir -> log.warn("CoRAL cycle_all failed for ${meta.id}: it will not be classified.") }
         ch_for_classifier = CORAL_CYCLE.out.reconstruction

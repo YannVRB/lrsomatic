@@ -154,6 +154,8 @@ nextflow_workflow {
 
         then {
             def names = workflow.trace.tasks().collect { it.name.split(' ')[0] }
+            // nf-test runs 'nextflow -quiet', which keeps log.warn out of stdout, so read the test's Nextflow log
+            def warnings = file("$outputDir/../meta/nextflow.log").readLines().findAll { l -> l.contains('WARN  nextflow.Nextflow - ') }
 
             assertAll(
                 { assert workflow.success },
@@ -161,6 +163,8 @@ nextflow_workflow {
                 { assert !names.contains('ECDNA:CORAL_RECONSTRUCT') },
                 { assert !names.contains('ECDNA:CORAL_PLOT') },
                 { assert !names.contains('ECDNA:AMPLICONCLASSIFIER') },
+                // Nothing was reconstructed because nothing was seeded, so nothing is reported as failed
+                { assert !warnings.any { l -> l.contains('CoRAL reconstruct failed') } },
                 { assert workflow.out.reconstruction.size() == 0 },
                 { assert workflow.out.classification.size() == 0 },
                 // The empty seed BED is still emitted (and published), but no summary
@@ -205,6 +209,165 @@ nextflow_workflow {
                 // Without AC the summary is what lists the amplicons
                 { assert workflow.out.gene_list.size() == 0 },
                 { assert workflow.out.summary.size() == 1 }
+            )
+        }
+    }
+
+    test("-stub - a failed reconstruction of the only sample is named and the run completes") {
+
+        options "-stub"
+        config "../../../tests/fixtures/fail_coral_reconstruct.config"
+
+        when {
+            params {
+                coral_run_cycle = false
+                coral_plot = true
+                skip_ampliconclassifier = false
+            }
+            workflow {
+                """
+                input[0] = channel.of([ [ id:'sample1' ], file('sample1.bam'), file('sample1.bam.bai') ])
+                input[1] = channel.of([ [ id:'sample1' ], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/sample1.cnvs.txt", checkIfExists: true) ])
+                input[2] = channel.value([ [:], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/chr.fai", checkIfExists: true) ])
+                input[3] = channel.value([ [:], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures") ])
+                input[4] = 't2t'
+                input[5] = 'CHM13'
+                """
+            }
+        }
+
+        then {
+            def names = workflow.trace.tasks().collect { it.name.split(' ')[0] }
+            // nf-test runs 'nextflow -quiet', which keeps log.warn out of stdout, so read the test's Nextflow log
+            def warnings = file("$outputDir/../meta/nextflow.log").readLines().findAll { l -> l.contains('WARN  nextflow.Nextflow - ') }
+
+            assertAll(
+                { assert workflow.success },
+                { assert workflow.trace.failed()*.name == ['ECDNA:CORAL_RECONSTRUCT (sample1)'] },
+                { assert warnings.any { l -> l.contains('CoRAL reconstruct failed for sample1') } },
+                { assert !names.contains('ECDNA:CORAL_PLOT') && !names.contains('ECDNA:AMPLICONCLASSIFIER') },
+                { assert workflow.out.reconstruction.size() == 0 },
+                { assert workflow.out.classification.size() == 0 },
+                { assert workflow.out.summary.size() == 0 },
+                { assert workflow.out.seeds.size() == 1 }
+            )
+        }
+    }
+
+    test("-stub - a failed cycle step on the only sample is named and the run completes") {
+
+        options "-stub"
+        config "../../../tests/fixtures/fail_coral_cycle.config"
+
+        when {
+            params {
+                coral_run_cycle = true
+                coral_plot = true
+                skip_ampliconclassifier = false
+            }
+            workflow {
+                """
+                input[0] = channel.of([ [ id:'sample1' ], file('sample1.bam'), file('sample1.bam.bai') ])
+                input[1] = channel.of([ [ id:'sample1' ], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/sample1.cnvs.txt", checkIfExists: true) ])
+                input[2] = channel.value([ [:], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/chr.fai", checkIfExists: true) ])
+                input[3] = channel.value([ [:], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures") ])
+                input[4] = 't2t'
+                input[5] = 'CHM13'
+                """
+            }
+        }
+
+        then {
+            def names = workflow.trace.tasks().collect { it.name.split(' ')[0] }
+            // nf-test runs 'nextflow -quiet', which keeps log.warn out of stdout, so read the test's Nextflow log
+            def warnings = file("$outputDir/../meta/nextflow.log").readLines().findAll { l -> l.contains('WARN  nextflow.Nextflow - ') }
+
+            assertAll(
+                { assert workflow.success },
+                { assert workflow.trace.failed()*.name == ['ECDNA:CORAL_CYCLE (sample1)'] },
+                { assert warnings.any { l -> l.contains('CoRAL cycle_all failed for sample1') } },
+                { assert !warnings.any { l -> l.contains('CoRAL reconstruct failed') } },
+                { assert !names.contains('ECDNA:AMPLICONCLASSIFIER') },
+                { assert workflow.out.reconstruction.size() == 1 },
+                { assert workflow.out.classification.size() == 0 },
+                { assert workflow.out.summary.size() == 0 }
+            )
+        }
+    }
+
+    test("-stub - only the failed sample of two is named and the other is classified") {
+
+        options "-stub"
+        config "../../../tests/fixtures/fail_coral_reconstruct_sample1.config"
+
+        when {
+            params {
+                coral_run_cycle = false
+                coral_plot = true
+                skip_ampliconclassifier = false
+            }
+            workflow {
+                """
+                input[0] = channel.of([ [ id:'sample1' ], file('sample1.bam'), file('sample1.bam.bai') ], [ [ id:'sample2' ], file('sample2.bam'), file('sample2.bam.bai') ])
+                input[1] = channel.of([ [ id:'sample1' ], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/sample1.cnvs.txt", checkIfExists: true) ], [ [ id:'sample2' ], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/sample1.cnvs.txt", checkIfExists: true) ])
+                input[2] = channel.value([ [:], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/chr.fai", checkIfExists: true) ])
+                input[3] = channel.value([ [:], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures") ])
+                input[4] = 't2t'
+                input[5] = 'CHM13'
+                """
+            }
+        }
+
+        then {
+            def names = workflow.trace.tasks().collect { it.name.split(' ')[0] }
+            // nf-test runs 'nextflow -quiet', which keeps log.warn out of stdout, so read the test's Nextflow log
+            def warnings = file("$outputDir/../meta/nextflow.log").readLines().findAll { l -> l.contains('WARN  nextflow.Nextflow - ') }
+
+            assertAll(
+                { assert workflow.success },
+                { assert workflow.trace.failed()*.name == ['ECDNA:CORAL_RECONSTRUCT (sample1)'] },
+                { assert warnings.any { l -> l.contains('CoRAL reconstruct failed for sample1') } },
+                { assert !warnings.any { l -> l.contains('CoRAL reconstruct failed for sample2') } },
+                { assert workflow.out.classification.size() == 1 },
+                { assert workflow.out.classification[0][0].id == 'sample2' }
+            )
+        }
+    }
+
+    test("-stub - a failed sample beside an unseeded one is the only one named") {
+
+        options "-stub"
+        config "../../../tests/fixtures/fail_coral_reconstruct_sample1.config"
+
+        when {
+            params {
+                coral_run_cycle = false
+                coral_plot = true
+                skip_ampliconclassifier = false
+            }
+            workflow {
+                """
+                input[0] = channel.of([ [ id:'sample1' ], file('sample1.bam'), file('sample1.bam.bai') ], [ [ id:'sample2', stub_empty_seed:true ], file('sample2.bam'), file('sample2.bam.bai') ])
+                input[1] = channel.of([ [ id:'sample1' ], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/sample1.cnvs.txt", checkIfExists: true) ], [ [ id:'sample2', stub_empty_seed:true ], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/sample1.cnvs.txt", checkIfExists: true) ])
+                input[2] = channel.value([ [:], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures/chr.fai", checkIfExists: true) ])
+                input[3] = channel.value([ [:], file("\${projectDir}/modules/local/ascattocoralbed/tests/fixtures") ])
+                input[4] = 't2t'
+                input[5] = 'CHM13'
+                """
+            }
+        }
+
+        then {
+            def names = workflow.trace.tasks().collect { it.name.split(' ')[0] }
+            // nf-test runs 'nextflow -quiet', which keeps log.warn out of stdout, so read the test's Nextflow log
+            def warnings = file("$outputDir/../meta/nextflow.log").readLines().findAll { l -> l.contains('WARN  nextflow.Nextflow - ') }
+
+            assertAll(
+                { assert workflow.success },
+                { assert warnings.any { l -> l.contains('CoRAL reconstruct failed for sample1') } },
+                { assert !warnings.any { l -> l.contains('CoRAL reconstruct failed for sample2') } },
+                { assert workflow.out.reconstruction.size() == 0 },
+                { assert workflow.out.seeds.size() == 2 }
             )
         }
     }

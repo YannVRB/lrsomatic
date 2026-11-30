@@ -1,0 +1,37 @@
+nextflow_pipeline {
+
+    name "Test pipeline - CoRAL failing for every sample warns and every report is still made (-stub)"
+    script "../main.nf"
+    tag "pipeline"
+    tag "small"
+
+    test("-profile test, ASCAT and CoRAL on, every reconstruction fails - stub") {
+
+        options "-stub"
+        config "./fixtures/fail_coral_reconstruct.config"
+
+        when {
+            params {
+                outdir     = "$outputDir"
+                skip_ascat = false
+                skip_coral = false
+            }
+        }
+
+        then {
+            def all    = ['sample1', 'sample2', 'sample3']
+            // nf-test runs 'nextflow -quiet', which keeps log.warn out of stdout, so read the test's Nextflow log
+            def warnings = file("$outputDir/../meta/nextflow.log").readLines().findAll { l -> l.contains('WARN  nextflow.Nextflow - ') }
+            def ids    = { tasks -> tasks.collect { t -> t.name.replaceAll(/.*\((.*)\)$/, '$1') } as Set }
+            def staged = { id -> file("$outputDir/${id}/report/staged.txt").text }
+            assertAll(
+                { assert workflow.success },
+                { assert ids(workflow.trace.failed().findAll { t -> t.name.contains(':CORAL_RECONSTRUCT (') }) == all as Set },
+                { assert all.every { id -> warnings.any { l -> l.contains("CoRAL reconstruct failed for ${id}") } } },
+                { assert ids(workflow.trace.succeeded().findAll { t -> t.name.contains(':LRSOMATICREPORT (') }) == all as Set },
+                { assert all.every { id -> staged(id).contains("${id}_CNV_SEEDS.bed") } },
+                { assert all.every { id -> !staged(id).contains('amplicon_summary') } }
+            )
+        }
+    }
+}
